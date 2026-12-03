@@ -1,4 +1,4 @@
-/* main.c : structure générale du programme (d'après le cours) */
+/* main.c : structure générale du programme */
 
 #include "commun.h"
 
@@ -6,9 +6,8 @@ int main(void)
 {
     pid_t id;
 
-    /* Pas de tampon sur stdout : sinon un fork peut dupliquer des affichages
-       pas encore écrits, et les lignes des processus se mélangent */
-    setbuf(stdout, NULL);
+    /* évite les affichages mélangés ou dupliqués après fork */
+    setvbuf(stdout, NULL, _IOLBF, 0);
 
     Creer_et_initialiser_semaphores();
     Creer_file_messages();
@@ -21,7 +20,7 @@ int main(void)
         exit(1);
     }
     if (id == 0)
-        Client();          /* se termine par exit(0) */
+        Client();
 
     id = fork();
     if (id == -1) {
@@ -29,10 +28,8 @@ int main(void)
         exit(1);
     }
     if (id == 0)
-        Magasinier();      /* se termine par exit(0) */
+        Magasinier();
 
-    /* Le père n'utilise pas le tube : il ferme ses deux extrémités tout de suite,
-       sinon le Client ne verrait jamais la fin du tube */
     Detruire_tube();
 
     wait(NULL);

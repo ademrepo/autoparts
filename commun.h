@@ -1,5 +1,4 @@
-/* commun.h : interface commune aux trois processus (Client, Magasinier, Fournisseur).
-   Les trois membres de l'équipe doivent utiliser exactement ces définitions. */
+/* commun.h : définitions communes aux trois processus */
 
 #ifndef COMMUN_H
 #define COMMUN_H
@@ -20,32 +19,31 @@
 #define Nv 4    /* nombre de types de véhicules */
 #define Np 5    /* nombre de pièces par véhicule */
 
-/* Numéros des sémaphores dans l'ensemble créé par semget */
-#define NVIDE  0   /* cases vides de Tv, initialisé à M */
-#define MUTEX  1   /* accès exclusif à cpt, initialisé à 1 */
-#define MUTEXF 2   /* accès exclusif des fournisseurs à Tv et q, initialisé à 1 */
+/* Sémaphores */
+#define NVIDE  0   /* cases vides de Tv (init M) */
+#define MUTEX  1   /* protège cpt et cpt_tube */
+#define MUTEXF 2   /* exclusion entre fournisseurs (Tv, q) */
 
-/* Commande d'une pièce : utilisée dans Qcmd et dans le tube */
+/* num_piece = -1 dans le tube : commande refusée */
 struct commande {
     int num_client;   /* 0..N-1 */
     int type_v;       /* 0..Nv-1, ou -1 pour dire "fin des commandes" */
     int num_piece;    /* 0..Np-1 */
 };
 
-/* Message de la file Qcmd (msgsnd/msgrcv exigent un long au début) */
 struct message {
     long mtype;              /* toujours 1 */
     struct commande cmd;
 };
 
-/* Contenu de la mémoire partagée */
+/* Mémoire partagée */
 struct tampon {
     int Tv[M];   /* types des véhicules livrés */
-    int cpt;     /* nombre de cases pleines, protégé par MUTEX */
-    int q;       /* indice de dépôt des fournisseurs, protégé par MUTEXF */
+    int cpt;     /* nombre de cases pleines */
+    int q;       /* indice de dépôt */
+    int cpt_tube; /* résultats pas encore lus dans le tube */
 };
 
-/* Identifiants des outils IPC, créés dans main avant les fork */
 extern int sem_id;
 extern int qcmd_id;
 extern int shm_id;

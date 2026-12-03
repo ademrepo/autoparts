@@ -8,7 +8,6 @@ int shm_id;
 struct tampon *tampon;
 int tube[2];
 
-/* Sous Linux, l'union semun doit être déclarée par le programme */
 union semun {
     int val;
     struct semid_ds *buf;
@@ -19,14 +18,13 @@ void Creer_et_initialiser_semaphores(void)
 {
     union semun arg;
 
-    /* IPC_PRIVATE suffit : tous les processus sont créés par fork et héritent de sem_id */
     sem_id = semget(IPC_PRIVATE, 3, IPC_CREAT | 0600);
     if (sem_id == -1) {
         perror("semget");
         exit(1);
     }
     arg.val = M;
-    semctl(sem_id, NVIDE, SETVAL, arg);   /* au départ les M cases sont vides */
+    semctl(sem_id, NVIDE, SETVAL, arg);
     arg.val = 1;
     semctl(sem_id, MUTEX, SETVAL, arg);
     semctl(sem_id, MUTEXF, SETVAL, arg);
@@ -48,7 +46,7 @@ void Creer_et_attacher_tampon_et_cpt(void)
         perror("shmget");
         exit(1);
     }
-    /* Attaché avant les fork : les fils héritent de l'attachement */
+    /* attaché avant les fork : les fils en héritent */
     tampon = (struct tampon *) shmat(shm_id, NULL, 0);
     if (tampon == (void *) -1) {
         perror("shmat");
@@ -56,6 +54,7 @@ void Creer_et_attacher_tampon_et_cpt(void)
     }
     tampon->cpt = 0;
     tampon->q = 0;
+    tampon->cpt_tube = 0;
 }
 
 void Creer_tube(void)
@@ -88,7 +87,6 @@ void Detruire_tube(void)
     close(tube[1]);
 }
 
-/* P et V : opérations classiques sur un sémaphore de l'ensemble */
 void P(int num_sem)
 {
     struct sembuf op = {num_sem, -1, 0};
