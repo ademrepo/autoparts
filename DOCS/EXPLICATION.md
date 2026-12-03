@@ -1,58 +1,103 @@
-# TP2 : processus Magasinier
+# TP2 : explication du code final
 
 ## Fichiers
 
-| Fichier | Rôle | Auteur |
+| Fichier | Contenu | Responsable |
 |---|---|---|
-| `commun.h` | Interface commune : constantes, structures, sémaphores, prototypes | équipe |
-| `ipc.c` | Création et destruction des outils IPC, fonctions P et V | équipe |
-| `main.c` | Structure générale du cours : créer, fork Client, fork Magasinier, wait, détruire | équipe |
-| `magasinier.c` | **Processus Magasinier** | H |
-| `client.c`, `fournisseur.c` | **Versions de test seulement**, à remplacer par celles des coéquipiers | (bouchons) |
-| `Fich` | Les 20 commandes du cours, une ligne `num_client type_v num_piece` par client | |
-| `Makefile` | Compilation | |
+| `commun.h` | constantes, structures, sémaphores, prototypes (**le contrat**) | toute l'équipe |
+| `ipc.c` | création/destruction des IPC, `P()`, `V()`, `Erreur()` | toute l'équipe |
+| `main.c` | structure générale du prof | toute l'équipe |
+| `magasinier.c` | processus Magasinier | H |
+| `client.c` | processus Client | coéquipier 1 |
+| `fournisseur.c` | processus Fournisseur | coéquipier 2 |
+| `Fich`, `Makefile` | les 20 commandes de test, compilation | |
 
-Compilation et exécution (Linux ou WSL) : `make` puis `./TP2`. Le fichier `Fich` doit être dans le dossier courant. Sans make : `gcc -Wall -o TP2 main.c ipc.c client.c magasinier.c fournisseur.c`.
+## Fonctionnement
 
-## Outils utilisés
+**Client.** Une seule boucle, celle du prof : tant que `Fich` n'est pas fini ou qu'il reste des commandes sans réponse, il envoie (au hasard) la commande suivante dans Qcmd, envoie `-1` une fois à la fin, et lit un résultat dans le tube s'il y en a un.
 
-System V uniquement : `semget/semctl/semop` (sémaphores), `shmget/shmat` (tampon Tv partagé), `msgget/msgsnd/msgrcv` (file Qcmd), plus `pipe`, `fork`, `wait`, et `malloc/free` pour les listes. Les outils sont créés avec `IPC_PRIVATE` dans `main` avant les `fork`, donc tous les processus héritent des identifiants (pas besoin de `ftok`).
+**Magasinier.**
 
-## Contrat que les coéquipiers doivent respecter (commun.h)
+- Reçoit sans bloquer (`msgrcv` avec `IPC_NOWAIT`), seule l'erreur `ENOMSG` est ignorée.
+- `Tcmd[Nv]` : une liste chaînée par type, dans l'ordre d'arrivée, avec `Queue[Nv]` sur le dernier noeud. `Tverif[Nv][Np]` : commandes en attente par type et par pièce.
+- Quand la ligne du type n'a plus de 0, `Verifier_vehicule` la décrémente et un Fournisseur est créé par `fork`.
+- Teste `cpt` sous `MUTEX` ; prend `Tv[t]`, avance `t`, décrémente `cpt`, `V(NVIDE)`, puis `Satisfaire_requetes` : écrit les Np plus anciennes commandes (une par pièce), puis un seul `cpt_tube += Np`.
+- S'arrête quand `fin_cmd_p` et `nb_cmd = 0` ; refuse les commandes restantes, ferme le tube, attend ses Fournisseurs.
 
-- **Qcmd** : on envoie un `struct message` avec `mtype = 1` et la commande dans `cmd`. Taille passée à `msgsnd` : `sizeof(struct commande)`.
-- **Fin des commandes** : le Client envoie un dernier message avec `type_v = -1`.
-- **Tube** : le Magasinier écrit dans `tube[1]` un `struct commande` par pièce donnée. Le Client lit dans `tube[0]` avec `sizeof(struct commande)`. Quand le Magasinier se termine, il ferme le tube et `read` renvoie 0.
-- **Tampon partagé** : `tampon->Tv[M]`, `tampon->cpt` (cases pleines), `tampon->q` (indice de dépôt).
-- **Sémaphores** : un seul ensemble `sem_id` avec 3 sémaphores, utilisés avec `P(...)` et `V(...)` :
-  - `NVIDE` (initialisé à M) : cases vides pour les fournisseurs ;
-  - `MUTEX` (initialisé à 1) : protège `cpt` ;
-  - `MUTEXF` (initialisé à 1) : un seul fournisseur à la fois sur `Tv` et `q`.
-- **Fournisseur(i)** : il doit faire `P(NVIDE); P(MUTEXF); Tv[q]=i; q=(q+1)%M; V(MUTEXF); P(MUTEX); cpt++; V(MUTEX); exit(0);`. C'est le Magasinier qui le crée par `fork` (le fils ferme le tube avant d'appeler `Fournisseur`).
-- Chaque processus se termine par `exit(0)`, pour ne pas revenir dans `main`.
+**Fournisseur.** Tant que `Agenerer()` échoue, il attend. Puis `P(NVIDE)`, dépôt dans `Tv[q]` sous `MUTEXF`, `cpt++` sous `MUTEX`, et `exit(0)`.
 
-## Fonctionnement du Magasinier
+## Synchronisation
 
-Structures locales (non partagées) :
-- `Tcmd[Nv]` : une liste chaînée par type de véhicule, avec les commandes en attente dans l'ordre d'arrivée (ajout en fin de liste, directement grâce au pointeur `Queue[type]` sur le dernier maillon).
-- `Tverif[Nv][Np]` : nombre de commandes en attente pour chaque pièce de chaque type.
+`NVIDE` (initialisé à M), `MUTEX` et `MUTEXF` (initialisés à 1).
 
-Boucle principale (pseudo-code du cours, dernière version) :
-1. Tant que le client n'a pas fini, on essaie de recevoir une commande sur Qcmd **sans bloquer** (`IPC_NOWAIT`), pour pouvoir surveiller Tv en même temps.
-   - `type_v = -1` : on note que le client a fini (`fin_cmd_p`).
-   - Sinon on enregistre la commande, puis `Verifier_vehicule` regarde seulement la ligne de ce type dans `Tverif` (une commande ne peut compléter que son propre type). S'il y a au moins une commande pour chaque pièce, on enlève 1 à chaque case et on crée un Fournisseur pour ce type (`nb_cmd++`).
-2. On regarde `cpt` sous `MUTEX` au lieu de bloquer sur un sémaphore : si Tv est vide, le Magasinier ne se bloque pas et retourne recevoir des commandes. Si `cpt > 0`, on prend `Tv[t]`, on avance `t`, on décrémente `cpt`, on fait `V(NVIDE)` pour libérer la case, puis `Satisfaire_requetes`.
-3. `Satisfaire_requetes` parcourt **une seule fois** la liste du type reçu : pour chaque pièce, la plus ancienne commande est servie (écrite dans le tube), retirée de la liste et libérée.
-4. On s'arrête quand le client a fini **et** que tous les véhicules commandés sont reçus (`fin_cmd_p && nb_cmd == 0`). On attend alors les fournisseurs (pas de zombies), on signale et libère les commandes jamais complétées, on ferme le tube et on fait `exit(0)`.
+### Où chaque processus peut se bloquer
 
-Pourquoi lire `Tv[t]` sans mutex : seul le Magasinier retire des véhicules, et la case reste pleine tant qu'il n'a pas fait `V(NVIDE)`, donc aucun fournisseur ne peut l'écraser.
+| Processus | Opération | Bloque ? | Pourquoi c'est sûr |
+|---|---|---|---|
+| Client | `msgsnd` | si Qcmd est pleine (voulu) | le Magasinier la vide jusqu'au message de fin |
+| Client | `read` du tube | non | fait seulement si `cpt_tube > 0`, et le `write` précède toujours `cpt_tube++` |
+| Magasinier | `msgrcv` | non | `IPC_NOWAIT` |
+| Magasinier | attente d'un véhicule | non | teste `cpt` sous `MUTEX`, aucun `P` sur Tv |
+| Magasinier | `write` dans le tube | seulement si le tube est plein | impossible avec 20 commandes |
+| Magasinier | `wait` final | brièvement (voulu) | tous les véhicules sont reçus |
+| Fournisseur | `P(NVIDE)` | si Tv est plein (voulu) | le Magasinier vide Tv tant qu'il attend des véhicules |
+| tous | `P(MUTEX)`, `P(MUTEXF)` | très brièvement | sections critiques sans `printf` ni appel bloquant |
+| main | deux `wait` | oui (voulu) | les IPC sont détruits après la fin des fils |
+
+Pourquoi lire `Tv[t]` sans mutex : seul le Magasinier retire, et la case reste réservée tant qu'il n'a pas fait `V(NVIDE)`.
+
+## Pseudo-code et code
+
+### Adaptations au C (commentées dans le code)
+
+| Pseudo-code | Code C | Raison |
+|---|---|---|
+| `fin(Fich)` | `fin_fich`, rempli par `lire_avance` | `fscanf` ne découvre la fin qu'en essayant de lire : on garde une ligne d'avance |
+| `envoyer(Qcmd, mess)`, `recu(Tube, mess)` | `envoyer(mess)`, `recu(&mess)` | `qcmd_id` et `tube` sont globaux ; `mess` est rempli par pointeur |
+| `Verifier_vehicule()` | `Verifier_vehicule(type_v)` | seul le type de la dernière commande peut devenir complet |
+| `Créer(Fournisseur(type_v))` | `fork` puis `Fournisseur(type_v)` dans le fils | |
+| `Repeter ... Jusqu'à (c)` | `do ... while (!(c))` | |
+| `attendre(delai)` | `sleep(delai)` | |
+| `nvide`, `mutex`, `mutexf` | `P(NVIDE)`, `P(MUTEX)`, `P(MUTEXF)` | un seul ensemble de sémaphores System V |
+| `Tv`, `cpt`, `q` | champs de `*tampon` | mémoire partagée |
+| `Créer_...(...)`, « Détruire tout » | `Creer_...()`, `Detruire_...()` | pas d'accents en C, identifiants globaux |
+
+### Ajouts au pseudo-code (marqués « ajout » dans le code)
+
+| Ajout | Pourquoi |
+|---|---|
+| `cpt_tube` (mémoire partagée, sous `MUTEX`) | le Client sait s'il y a un résultat sans se bloquer sur `read` |
+| `REFUS`, `Refuser_cmd` | chaque commande reçoit une réponse, sinon `nb_cmd` ne revient pas à 0 |
+| `Commande_valide` | un type ou une pièce hors limites ferait sortir des tableaux |
+| ligne de `Fich` de type -1 ignorée | elle serait prise pour la fin des commandes |
+| `Fich` absent : envoi de -1 | sinon le Magasinier ne s'arrête jamais |
+| envoi de -1 après la boucle si `envoye_f = 0` | la condition `non fin(Fich) ou nb_cmd <> 0` peut sortir avant l'envoi (bloquant avec un `Fich` vide) |
+| `Liberer_commandes_restantes` | répond aux commandes jamais complétées et libère la mémoire |
+| `wait` des Fournisseurs, `close` du tube, `exit(0)` des fils | pas de zombies, chaque fils s'arrête proprement |
+| vérification des appels système (`Erreur`, `perror`) | un échec ne passe pas inaperçu |
 
 ## Choix à signaler
 
-- `nvide` est initialisé à **M** (comme dans la dernière diapo ; la première diapo indiquait 0, ce qui bloquerait tous les fournisseurs).
-- Une commande avec un type ou une pièce hors limites est affichée puis ignorée, pour ne pas sortir des tableaux.
-- `setbuf(stdout, NULL)` dans `main` : sans ça, un `fork` peut dupliquer des affichages pas encore écrits quand la sortie est redirigée vers un fichier.
+- `nvide` est initialisé à **M** (une diapo indiquait 0, ce qui bloquerait tous les fournisseurs).
+- `num_v_atteint` revient à **-1** (0 est un vrai type).
+- `q` est en mémoire partagée.
 
-## Tests faits
+### Limites connues
 
-Avec le `Fich` du cours : 4 véhicules commandés et reçus, les 20 clients satisfaits, fin propre, et `ipcs` ne montre plus aucune file, mémoire ni sémaphore après l'exécution (5 exécutions identiques, aucun processus restant). Test complémentaire avec M = 1, un véhicule incomplet et une commande invalide : la commande invalide est ignorée, les 3 commandes restantes sont signalées « non satisfaites » et le programme se termine quand même proprement.
+- Si une création d'IPC ou un `fork` échoue dans `main`, les outils déjà créés restent.
+- Si le Client ou le Magasinier meurt sur une erreur, l'autre boucle sans fin.
+- Tube plein et Qcmd pleine en même temps : interblocage théorique, impossible avec 20 commandes.
+- Une ligne mal formée de `Fich` est considérée comme la fin du fichier.
+
+## Compiler et tester
+
+```
+make          # compile avec -Wall -Wextra
+./TP2         # Fich doit être dans le dossier courant
+ipcs          # après l'exécution : aucune file, mémoire ni sémaphore
+ps            # aucun processus TP2 restant
+```
+
+Résultats sur le code final (WSL Ubuntu, gcc 15) : aucun warning ; 10 exécutions normales avec 4 véhicules et 20 clients satisfaits ; `ipcs` vide et aucun processus restant. Cas limites (dernière ligne de `Fich` modifiée, timeout 30 s) : pièce 9 et type 7 : 15 satisfaits, 5 refusés ; type -1 : 15 satisfaits, 4 refusés, 1 ligne ignorée ; `Fich` vide ou absent : fin propre. AddressSanitizer et LeakSanitizer : aucun rapport (valgrind non installé).
+
+Si le programme est interrompu (Ctrl+C), supprimer les IPC restants avec `ipcrm -q <id>`, `ipcrm -m <id>`, `ipcrm -s <id>`.

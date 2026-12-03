@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -Wall
+CFLAGS = -Wall -Wextra
 OBJ = main.o ipc.o client.o magasinier.o fournisseur.o
 
 TP2: $(OBJ)
