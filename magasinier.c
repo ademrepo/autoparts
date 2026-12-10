@@ -145,48 +145,49 @@ static int recu(struct commande *mess)
     return 1;
 }
 
+/* Créer(Fournisseur(type_v)) : un processus fils par véhicule commandé */
+static void Creer_fournisseur(int type_v)
+{
+    pid_t id;
+
+    printf("[Magasinier] véhicule de type %d complet, création d'un fournisseur\n", type_v);
+    id = fork();
+    if (id == -1)                  /* ajout : échec du fork */
+        Erreur("fork");
+    if (id == 0) {
+        close(tube[1]);            /* ajout : tube inutile au fils */
+        Fournisseur(type_v);       /* se termine par exit(0), ne revient pas */
+    }
+}
+
 void Magasinier(void)
 {
     struct commande mess;
-    int num_v_atteint = -1;
+    int num_v_atteint;
     int type_v;
     int t = 0;            /* indice de prélèvement dans Tv */
     int fin_cmd_p = 0;
     int nb_cmd = 0;       /* véhicules commandés pas encore reçus */
-    pid_t id;
 
     close(tube[0]);                  /* ajout : le Magasinier ne fait qu'écrire */
     printf("[Magasinier] début\n");  /* ajout : trace */
 
     do {   /* Repeter ... Jusqu'à : do ... while (!condition) */
-        if (!fin_cmd_p) {
-            if (recu(&mess)) {
-                if (mess.type_v != -1) {
-                    if (!Commande_valide(mess)) {          /* ajout */
-                        Afficher("commande invalide refusée", mess);
-                        Refuser_cmd(mess);
-                    } else {
-                        Afficher("commande reçue", mess);  /* ajout : trace */
-                        Enregistrer_cmd(mess);
-                        num_v_atteint = Verifier_vehicule(mess.type_v);
-                        if (num_v_atteint != -1) {
-                            printf("[Magasinier] véhicule de type %d complet, création d'un fournisseur\n",
-                                   num_v_atteint);
-                            id = fork();      /* Créer(Fournisseur(mess.type_v)) */
-                            if (id == -1)                  /* ajout : échec du fork */
-                                Erreur("fork");
-                            if (id == 0) {
-                                close(tube[1]);            /* ajout : tube inutile au fils */
-                                Fournisseur(mess.type_v);
-                                exit(0);                   /* ajout : sécurité */
-                            }
-                            nb_cmd++;
-                            num_v_atteint = -1;
-                        }
-                    }
-                } else {
-                    fin_cmd_p = 1;
-                    printf("[Magasinier] le client a fini d'envoyer ses commandes\n");
+        /* recu() ne bloque jamais : on passe ensuite à la surveillance de Tv */
+        if (!fin_cmd_p && recu(&mess)) {
+            if (mess.type_v == -1) {
+                fin_cmd_p = 1;
+                printf("[Magasinier] le client a fini d'envoyer ses commandes\n");
+            } else if (!Commande_valide(mess)) {           /* ajout */
+                Afficher("commande invalide refusée", mess);
+                Refuser_cmd(mess);
+            } else {
+                Afficher("commande reçue", mess);          /* ajout : trace */
+                Enregistrer_cmd(mess);
+                num_v_atteint = Verifier_vehicule(mess.type_v);
+                if (num_v_atteint != -1) {
+                    Creer_fournisseur(num_v_atteint);
+                    nb_cmd++;
                 }
             }
         }

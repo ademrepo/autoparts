@@ -9,3 +9,5 @@ $(OBJ): commun.h
 
 clean:
 	rm -f TP2 $(OBJ)
+
+.PHONY: clean

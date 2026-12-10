@@ -325,4 +325,4 @@ ps            # aucun processus TP2 restant
 
 Résultats sur le code final (WSL Ubuntu, gcc 15) : aucun warning ; 10 exécutions normales avec 4 véhicules et 20 clients satisfaits ; `ipcs` vide et aucun processus restant. Cas limites (dernière ligne de `Fich` modifiée, timeout 30 s) : pièce 9 et type 7 : 15 satisfaits, 5 refusés ; type -1 : 15 satisfaits, 4 refusés, 1 ligne ignorée ; `Fich` vide ou absent : fin propre. AddressSanitizer et LeakSanitizer : aucun rapport (valgrind non installé).
 
-Si le programme est interrompu (Ctrl+C), supprimer les IPC restants avec `ipcrm -q <id>`, `ipcrm -m <id>`, `ipcrm -s <id>`.
+Sur Ctrl+C, `main` détruit lui-même les IPC (traitant de SIGINT) et les autres processus meurent avec lui. Si le programme est tué autrement (`kill -9`), supprimer les IPC restants avec `ipcrm -q <id>`, `ipcrm -m <id>`, `ipcrm -s <id>`.

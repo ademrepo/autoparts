@@ -1,6 +1,26 @@
 /* main.c : structure générale du programme */
 
 #include "commun.h"
+#include <signal.h>
+
+/* "détruire tout" */
+static void Detruire_tout(void)
+{
+    Detruire_semaphores();
+    Detruire_file_messages();
+    Detruire_tampon_et_cpt();
+}
+
+/* ajout : Ctrl+C tue aussi le Client, le Magasinier et les Fournisseurs (même
+   groupe de processus). Sans ce traitant, main mourrait aussi et les IPC
+   (créés avec IPC_PRIVATE) resteraient dans ipcs jusqu'au redémarrage */
+static void Arret(int sig)
+{
+    (void) sig;
+    Detruire_tout();
+    printf("\n[Main] interruption, outils IPC détruits\n");
+    exit(1);
+}
 
 int main(void)
 {
@@ -27,16 +47,17 @@ int main(void)
     if (id == 0)
         Magasinier();
 
+    /* installé après les fork : les fils gardent le comportement par défaut
+       et meurent sur Ctrl+C, seul main fait le ménage */
+    signal(SIGINT, Arret);
+
     /* ajout : main n'utilise pas le tube, il ferme ses extrémités tout de suite */
     Detruire_tube();
 
     wait(NULL);
     wait(NULL);
 
-    /* "détruire tout" */
-    Detruire_semaphores();
-    Detruire_file_messages();
-    Detruire_tampon_et_cpt();
+    Detruire_tout();
     printf("[Main] fin du programme, outils IPC détruits\n");   /* ajout : trace */
     return 0;
 }
