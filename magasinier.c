@@ -3,6 +3,7 @@
 #include "commun.h"
 #include <errno.h>
 
+/* une commande en attente, dans la liste de son type */
 struct noeud {
     struct commande cmd;
     struct noeud *svt;
@@ -12,12 +13,14 @@ static struct noeud *Tcmd[Nv];   /* commandes en attente par type, dans l'ordre 
 static struct noeud *Queue[Nv];  /* dernier noeud de chaque liste */
 static int Tverif[Nv][Np];       /* commandes en attente par type et pièce */
 
+/* ajout : une ligne de trace pour une commande */
 static void Afficher(const char *evenement, struct commande cmd)
 {
     printf("[Magasinier] %s : client %d, type %d, pièce %d\n",
            evenement, cmd.num_client, cmd.type_v, cmd.num_piece);
 }
 
+/* Ajoute la commande en fin de liste (ordre d'arrivée) et la compte dans Tverif */
 static void Enregistrer_cmd(struct commande cmd)
 {
     struct noeud *nouveau = malloc(sizeof(struct noeud));
@@ -36,19 +39,23 @@ static void Enregistrer_cmd(struct commande cmd)
     Tverif[cmd.type_v][cmd.num_piece]++;
 }
 
-/* Retourne type_v si le véhicule est complet, sinon -1. En paramètre : seule la
-   ligne du type de la dernière commande peut venir d'être complétée */
-static int Verifier_vehicule(int type_v)
+/* Retourne le premier type dont toutes les pièces sont commandées, sinon -1.
+   Les commandes de ce véhicule sont retirées de Tverif */
+static int Verifier_vehicule(void)
 {
-    int j;
+    int i, j;
 
-    for (j = 0; j < Np; j++)
-        if (Tverif[type_v][j] == 0)
-            return -1;
-
-    for (j = 0; j < Np; j++)
-        Tverif[type_v][j]--;
-    return type_v;
+    for (i = 0; i < Nv; i++) {
+        j = 0;
+        while (j < Np && Tverif[i][j] > 0)   /* s'arrête à la première pièce manquante */
+            j++;
+        if (j == Np) {                       /* aucune pièce manquante : véhicule complet */
+            for (j = 0; j < Np; j++)
+                Tverif[i][j]--;
+            return i;
+        }
+    }
+    return -1;
 }
 
 /* Après un Ecrire_tube, il faut augmenter cpt_tube : toujours après le write,
@@ -101,8 +108,9 @@ static void Satisfaire_requetes(int type_v)
             Afficher("pièce envoyée", p->cmd);
             Ecrire_tube(p->cmd);
             Supprimer_cmd(type_v, prec, p);
-        } else
-            prec = p;
+        } else {
+            prec = p;   /* pièce déjà donnée : la commande attend le prochain véhicule */
+        }
         p = svt;
     }
 
@@ -163,7 +171,7 @@ static void Creer_fournisseur(int type_v)
 void Magasinier(void)
 {
     struct commande mess;
-    int num_v_atteint;
+    int num_v_atteint = -1;
     int type_v;
     int t = 0;            /* indice de prélèvement dans Tv */
     int fin_cmd_p = 0;
@@ -173,21 +181,26 @@ void Magasinier(void)
     printf("[Magasinier] début\n");  /* ajout : trace */
 
     do {   /* Repeter ... Jusqu'à : do ... while (!condition) */
-        /* recu() ne bloque jamais : on passe ensuite à la surveillance de Tv */
-        if (!fin_cmd_p && recu(&mess)) {
-            if (mess.type_v == -1) {
-                fin_cmd_p = 1;
-                printf("[Magasinier] le client a fini d'envoyer ses commandes\n");
-            } else if (!Commande_valide(mess)) {           /* ajout */
-                Afficher("commande invalide refusée", mess);
-                Refuser_cmd(mess);
-            } else {
-                Afficher("commande reçue", mess);          /* ajout : trace */
-                Enregistrer_cmd(mess);
-                num_v_atteint = Verifier_vehicule(mess.type_v);
-                if (num_v_atteint != -1) {
-                    Creer_fournisseur(num_v_atteint);
-                    nb_cmd++;
+        if (!fin_cmd_p) {
+            /* recu() ne bloque jamais : on passe ensuite à la surveillance de Tv */
+            if (recu(&mess)) {
+                if (mess.type_v != -1) {
+                    if (!Commande_valide(mess)) {               /* ajout */
+                        Afficher("commande invalide refusée", mess);
+                        Refuser_cmd(mess);
+                    } else {
+                        Afficher("commande reçue", mess);       /* ajout : trace */
+                        Enregistrer_cmd(mess);
+                        num_v_atteint = Verifier_vehicule();
+                        if (num_v_atteint != -1) {
+                            Creer_fournisseur(mess.type_v);
+                            nb_cmd++;
+                            num_v_atteint = -1;
+                        }
+                    }
+                } else {
+                    fin_cmd_p = 1;
+                    printf("[Magasinier] le client a fini d'envoyer ses commandes\n");
                 }
             }
         }
