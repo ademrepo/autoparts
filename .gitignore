@@ -1,0 +1,7 @@
+# fichiers produits par la compilation
+*.o
+TP2
+
+# fichiers produits par les tests et le débogage
+core
+*.log

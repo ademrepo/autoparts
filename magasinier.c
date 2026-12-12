@@ -1,10 +1,10 @@
 /* magasinier.c : processus Magasinier (le commerçant) */
 
 #include "commun.h"
+#include <errno.h>
 
 struct noeud {
-    int num_client;
-    int num_piece;
+    struct commande cmd;
     struct noeud *svt;
 };
 
@@ -12,17 +12,19 @@ static struct noeud *Tcmd[Nv];   /* commandes en attente par type, dans l'ordre 
 static struct noeud *Queue[Nv];  /* dernier noeud de chaque liste */
 static int Tverif[Nv][Np];       /* commandes en attente par type et pièce */
 
+static void Afficher(const char *evenement, struct commande cmd)
+{
+    printf("[Magasinier] %s : client %d, type %d, pièce %d\n",
+           evenement, cmd.num_client, cmd.type_v, cmd.num_piece);
+}
+
 static void Enregistrer_cmd(struct commande cmd)
 {
-    struct noeud *nouveau;
+    struct noeud *nouveau = malloc(sizeof(struct noeud));
 
-    nouveau = (struct noeud *) malloc(sizeof(struct noeud));
-    if (nouveau == NULL) {
-        perror("malloc");
-        exit(1);
-    }
-    nouveau->num_client = cmd.num_client;
-    nouveau->num_piece = cmd.num_piece;
+    if (nouveau == NULL)
+        Erreur("malloc");
+    nouveau->cmd = cmd;
     nouveau->svt = NULL;
 
     if (Tcmd[cmd.type_v] == NULL)
@@ -34,7 +36,8 @@ static void Enregistrer_cmd(struct commande cmd)
     Tverif[cmd.type_v][cmd.num_piece]++;
 }
 
-/* Retourne type_v si le véhicule est complet, sinon -1 */
+/* Retourne type_v si le véhicule est complet, sinon -1. En paramètre : seule la
+   ligne du type de la dernière commande peut venir d'être complétée */
 static int Verifier_vehicule(int type_v)
 {
     int j;
@@ -48,6 +51,37 @@ static int Verifier_vehicule(int type_v)
     return type_v;
 }
 
+/* Après un Ecrire_tube, il faut augmenter cpt_tube : toujours après le write,
+   jamais avant, sinon le Client pourrait lire un tube vide */
+static void Ecrire_tube(struct commande cmd)
+{
+    /* ajout : sans ce test, cpt_tube pourrait annoncer un message jamais écrit */
+    if (write(tube[1], &cmd, sizeof(struct commande)) != sizeof(struct commande))
+        Erreur("[Magasinier] write");
+}
+
+/* ajout : répondre à une commande qui ne sera jamais servie */
+static void Refuser_cmd(struct commande cmd)
+{
+    cmd.num_piece = REFUS;
+    Ecrire_tube(cmd);
+    P(MUTEX);
+    tampon->cpt_tube++;
+    V(MUTEX);
+}
+
+/* Retire p de la liste du type ; prec est le noeud précédent (NULL si p est en tête) */
+static void Supprimer_cmd(int type_v, struct noeud *prec, struct noeud *p)
+{
+    if (prec == NULL)
+        Tcmd[type_v] = p->svt;
+    else
+        prec->svt = p->svt;
+    if (p->svt == NULL)
+        Queue[type_v] = prec;
+    free(p);
+}
+
 /* Sert, pour chaque pièce, la plus ancienne commande */
 static void Satisfaire_requetes(int type_v)
 {
@@ -55,129 +89,114 @@ static void Satisfaire_requetes(int type_v)
     int reste = Np;
     struct noeud *p = Tcmd[type_v];
     struct noeud *prec = NULL;
-    struct noeud *a_liberer;
-    struct commande cmd;
+    struct noeud *svt;
 
-    cmd.type_v = type_v;
-
-    while (reste > 0 && p != NULL) {
-        if (piece_donnee[p->num_piece] == 0) {
-            piece_donnee[p->num_piece] = 1;
+    /* le véhicule n'a été commandé que parce que les Np pièces sont attendues :
+       elles sont forcément toutes dans la liste */
+    while (reste > 0) {
+        svt = p->svt;
+        if (!piece_donnee[p->cmd.num_piece]) {
+            piece_donnee[p->cmd.num_piece] = 1;
             reste--;
-
-            cmd.num_client = p->num_client;
-            cmd.num_piece = p->num_piece;
-            write(tube[1], &cmd, sizeof(struct commande));
-            printf("[Magasinier] pièce envoyée : client %d, type %d, pièce %d\n",
-                   cmd.num_client, type_v, cmd.num_piece);
-
-            a_liberer = p;
-            p = p->svt;
-            if (prec == NULL)
-                Tcmd[type_v] = p;
-            else
-                prec->svt = p;
-            if (p == NULL)
-                Queue[type_v] = prec;
-            free(a_liberer);
-        } else {
+            Afficher("pièce envoyée", p->cmd);
+            Ecrire_tube(p->cmd);
+            Supprimer_cmd(type_v, prec, p);
+        } else
             prec = p;
-            p = p->svt;
-        }
+        p = svt;
     }
 
+    /* ajout : annoncer les résultats au Client ; un seul P/V pour les Np pièces */
     P(MUTEX);
-    tampon->cpt_tube += Np - reste;
+    tampon->cpt_tube += Np;
     V(MUTEX);
 }
 
-/* num_piece = -1 : commande jamais servie */
-static void Refuser_cmd(int num_client, int type_v)
-{
-    struct commande cmd;
-
-    cmd.num_client = num_client;
-    cmd.type_v = type_v;
-    cmd.num_piece = -1;
-    write(tube[1], &cmd, sizeof(struct commande));
-    P(MUTEX);
-    tampon->cpt_tube++;
-    V(MUTEX);
-}
-
+/* ajout : commandes qui n'ont jamais complété un véhicule */
 static void Liberer_commandes_restantes(void)
 {
     int i;
-    struct noeud *p;
 
-    for (i = 0; i < Nv; i++) {
+    for (i = 0; i < Nv; i++)
         while (Tcmd[i] != NULL) {
-            p = Tcmd[i];
-            Tcmd[i] = p->svt;
-            printf("[Magasinier] commande non satisfaite : client %d, type %d, pièce %d\n",
-                   p->num_client, i, p->num_piece);
-            Refuser_cmd(p->num_client, i);
-            free(p);
+            Afficher("commande non satisfaite", Tcmd[i]->cmd);
+            Refuser_cmd(Tcmd[i]->cmd);
+            Supprimer_cmd(i, NULL, Tcmd[i]);
         }
-        Queue[i] = NULL;
+}
+
+/* ajout : hors limites, la commande ferait sortir des tableaux */
+static int Commande_valide(struct commande cmd)
+{
+    return cmd.type_v >= 0 && cmd.type_v < Nv && cmd.num_piece >= 0 && cmd.num_piece < Np;
+}
+
+/* recu(Qcmd, mess) : IPC_NOWAIT, ne bloque jamais. Retourne 1 si mess est reçu */
+static int recu(struct commande *mess)
+{
+    struct message msg;
+
+    if (msgrcv(qcmd_id, &msg, sizeof(struct commande), 1, IPC_NOWAIT) == -1) {
+        if (errno != ENOMSG)   /* ajout : ENOMSG = file vide, le reste est une erreur */
+            Erreur("[Magasinier] msgrcv");
+        return 0;
+    }
+    *mess = msg.cmd;
+    return 1;
+}
+
+/* Créer(Fournisseur(type_v)) : un processus fils par véhicule commandé */
+static void Creer_fournisseur(int type_v)
+{
+    pid_t id;
+
+    printf("[Magasinier] véhicule de type %d complet, création d'un fournisseur\n", type_v);
+    id = fork();
+    if (id == -1)                  /* ajout : échec du fork */
+        Erreur("fork");
+    if (id == 0) {
+        close(tube[1]);            /* ajout : tube inutile au fils */
+        Fournisseur(type_v);       /* se termine par exit(0), ne revient pas */
     }
 }
 
 void Magasinier(void)
 {
-    struct message mess;
+    struct commande mess;
     int num_v_atteint;
     int type_v;
     int t = 0;            /* indice de prélèvement dans Tv */
     int fin_cmd_p = 0;
     int nb_cmd = 0;       /* véhicules commandés pas encore reçus */
-    pid_t id;
 
-    close(tube[0]);
-    printf("[Magasinier] début\n");
+    close(tube[0]);                  /* ajout : le Magasinier ne fait qu'écrire */
+    printf("[Magasinier] début\n");  /* ajout : trace */
 
-    do {
-        if (!fin_cmd_p) {
-            /* IPC_NOWAIT : ne pas bloquer, il faut aussi surveiller Tv */
-            if (msgrcv(qcmd_id, &mess, sizeof(struct commande), 1, IPC_NOWAIT) != -1) {
-                if (mess.cmd.type_v == -1) {
-                    fin_cmd_p = 1;
-                    printf("[Magasinier] le client a fini d'envoyer ses commandes\n");
-                } else if (mess.cmd.type_v < 0 || mess.cmd.type_v >= Nv
-                           || mess.cmd.num_piece < 0 || mess.cmd.num_piece >= Np) {
-                    printf("[Magasinier] commande invalide refusée : client %d, type %d, pièce %d\n",
-                           mess.cmd.num_client, mess.cmd.type_v, mess.cmd.num_piece);
-                    Refuser_cmd(mess.cmd.num_client, mess.cmd.type_v);
-                } else {
-                    printf("[Magasinier] commande reçue : client %d, type %d, pièce %d\n",
-                           mess.cmd.num_client, mess.cmd.type_v, mess.cmd.num_piece);
-                    Enregistrer_cmd(mess.cmd);
-                    num_v_atteint = Verifier_vehicule(mess.cmd.type_v);
-                    if (num_v_atteint != -1) {
-                        printf("[Magasinier] véhicule de type %d complet, création d'un fournisseur\n",
-                               num_v_atteint);
-                        id = fork();
-                        if (id == -1) {
-                            perror("fork");
-                            exit(1);
-                        }
-                        if (id == 0) {
-                            close(tube[1]);
-                            Fournisseur(num_v_atteint);
-                            exit(0);
-                        }
-                        nb_cmd++;
-                    }
+    do {   /* Repeter ... Jusqu'à : do ... while (!condition) */
+        /* recu() ne bloque jamais : on passe ensuite à la surveillance de Tv */
+        if (!fin_cmd_p && recu(&mess)) {
+            if (mess.type_v == -1) {
+                fin_cmd_p = 1;
+                printf("[Magasinier] le client a fini d'envoyer ses commandes\n");
+            } else if (!Commande_valide(mess)) {           /* ajout */
+                Afficher("commande invalide refusée", mess);
+                Refuser_cmd(mess);
+            } else {
+                Afficher("commande reçue", mess);          /* ajout : trace */
+                Enregistrer_cmd(mess);
+                num_v_atteint = Verifier_vehicule(mess.type_v);
+                if (num_v_atteint != -1) {
+                    Creer_fournisseur(num_v_atteint);
+                    nb_cmd++;
                 }
             }
         }
 
-        /* test de cpt au lieu d'un P, pour ne pas bloquer */
+        /* test de cpt au lieu d'un P bloquant sur Tv */
         P(MUTEX);
-        if (tampon->cpt > 0) {
+        if (tampon->cpt != 0) {
             V(MUTEX);
-            /* seul le magasinier retire de Tv */
-            type_v = tampon->Tv[t];
+            type_v = tampon->Tv[t];    /* seul le Magasinier retire de Tv */
             t = (t + 1) % M;
             P(MUTEX);
             tampon->cpt--;
@@ -188,14 +207,15 @@ void Magasinier(void)
             Satisfaire_requetes(type_v);
         } else
             V(MUTEX);
-    } while (!fin_cmd_p || nb_cmd != 0);
+    } while (!(fin_cmd_p && nb_cmd == 0));
 
-    /* éviter les zombies */
+    Liberer_commandes_restantes();   /* ajout */
+    close(tube[1]);                  /* ajout : libère le tube */
+
+    /* ajout : évite les zombies ; en dernier, car il n'y a plus rien d'autre à faire */
     while (wait(NULL) > 0)
         ;
 
-    Liberer_commandes_restantes();
-    close(tube[1]);
     printf("[Magasinier] fin\n");
-    exit(0);
+    exit(0);                         /* ajout : le fils ne doit pas revenir dans main */
 }
