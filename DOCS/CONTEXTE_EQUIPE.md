@@ -284,7 +284,6 @@ void Fournisseur(int i);
 |---|---|---|
 | `fin(Fich)` | `fin_fich`, rempli par `lire_avance` | `fscanf` ne découvre la fin qu'en essayant de lire : on garde une ligne d'avance |
 | `envoyer(Qcmd, mess)`, `recu(Tube, mess)` | `envoyer(mess)`, `recu(&mess)` | `qcmd_id` et `tube` sont globaux ; `mess` est rempli par pointeur |
-| `Verifier_vehicule()` | `Verifier_vehicule(type_v)` | seul le type de la dernière commande peut devenir complet |
 | `Créer(Fournisseur(type_v))` | `fork` puis `Fournisseur(type_v)` dans le fils | |
 | `Repeter ... Jusqu'à (c)` | `do ... while (!(c))` | |
 | `attendre(delai)` | `sleep(delai)` | |
@@ -310,7 +309,7 @@ void Fournisseur(int i);
 
 - Reçoit sans bloquer (`msgrcv` avec `IPC_NOWAIT`), seule l'erreur `ENOMSG` est ignorée.
 - `Tcmd[Nv]` : une liste chaînée par type, dans l'ordre d'arrivée, avec `Queue[Nv]` sur le dernier noeud. `Tverif[Nv][Np]` : commandes en attente par type et par pièce.
-- Quand la ligne du type n'a plus de 0, `Verifier_vehicule` la décrémente et un Fournisseur est créé par `fork`.
+- Quand une ligne de `Tverif` n'a plus de 0, `Verifier_vehicule()` la décrémente et un Fournisseur est créé par `fork`.
 - Teste `cpt` sous `MUTEX` ; prend `Tv[t]`, avance `t`, décrémente `cpt`, `V(NVIDE)`, puis `Satisfaire_requetes` : écrit les Np plus anciennes commandes (une par pièce), puis un seul `cpt_tube += Np`.
 - S'arrête quand `fin_cmd_p` et `nb_cmd = 0` ; refuse les commandes restantes, ferme le tube, attend ses Fournisseurs.
 

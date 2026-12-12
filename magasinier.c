@@ -36,19 +36,25 @@ static void Enregistrer_cmd(struct commande cmd)
     Tverif[cmd.type_v][cmd.num_piece]++;
 }
 
-/* Retourne type_v si le véhicule est complet, sinon -1. En paramètre : seule la
-   ligne du type de la dernière commande peut venir d'être complétée */
-static int Verifier_vehicule(int type_v)
+/* Retourne le premier type dont toutes les pièces sont commandées, sinon -1.
+   Les commandes de ce véhicule sont retirées de Tverif */
+static int Verifier_vehicule(void)
 {
-    int j;
+    int i, j;
+    int complet;
 
-    for (j = 0; j < Np; j++)
-        if (Tverif[type_v][j] == 0)
-            return -1;
-
-    for (j = 0; j < Np; j++)
-        Tverif[type_v][j]--;
-    return type_v;
+    for (i = 0; i < Nv; i++) {
+        complet = 1;
+        for (j = 0; j < Np && complet; j++)
+            if (Tverif[i][j] == 0)
+                complet = 0;
+        if (complet) {
+            for (j = 0; j < Np; j++)
+                Tverif[i][j]--;
+            return i;
+        }
+    }
+    return -1;
 }
 
 /* Après un Ecrire_tube, il faut augmenter cpt_tube : toujours après le write,
@@ -183,7 +189,7 @@ void Magasinier(void)
                     } else {
                         Afficher("commande reçue", mess);       /* ajout : trace */
                         Enregistrer_cmd(mess);
-                        num_v_atteint = Verifier_vehicule(mess.type_v);
+                        num_v_atteint = Verifier_vehicule();
                         if (num_v_atteint != -1) {
                             Creer_fournisseur(mess.type_v);
                             nb_cmd++;
