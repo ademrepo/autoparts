@@ -3,6 +3,7 @@
 #include "commun.h"
 #include <errno.h>
 
+/* une commande en attente, dans la liste de son type */
 struct noeud {
     struct commande cmd;
     struct noeud *svt;
@@ -12,12 +13,14 @@ static struct noeud *Tcmd[Nv];   /* commandes en attente par type, dans l'ordre 
 static struct noeud *Queue[Nv];  /* dernier noeud de chaque liste */
 static int Tverif[Nv][Np];       /* commandes en attente par type et pièce */
 
+/* ajout : une ligne de trace pour une commande */
 static void Afficher(const char *evenement, struct commande cmd)
 {
     printf("[Magasinier] %s : client %d, type %d, pièce %d\n",
            evenement, cmd.num_client, cmd.type_v, cmd.num_piece);
 }
 
+/* Ajoute la commande en fin de liste (ordre d'arrivée) et la compte dans Tverif */
 static void Enregistrer_cmd(struct commande cmd)
 {
     struct noeud *nouveau = malloc(sizeof(struct noeud));
@@ -41,14 +44,12 @@ static void Enregistrer_cmd(struct commande cmd)
 static int Verifier_vehicule(void)
 {
     int i, j;
-    int complet;
 
     for (i = 0; i < Nv; i++) {
-        complet = 1;
-        for (j = 0; j < Np && complet; j++)
-            if (Tverif[i][j] == 0)
-                complet = 0;
-        if (complet) {
+        j = 0;
+        while (j < Np && Tverif[i][j] > 0)   /* s'arrête à la première pièce manquante */
+            j++;
+        if (j == Np) {                       /* aucune pièce manquante : véhicule complet */
             for (j = 0; j < Np; j++)
                 Tverif[i][j]--;
             return i;
@@ -107,8 +108,9 @@ static void Satisfaire_requetes(int type_v)
             Afficher("pièce envoyée", p->cmd);
             Ecrire_tube(p->cmd);
             Supprimer_cmd(type_v, prec, p);
-        } else
-            prec = p;
+        } else {
+            prec = p;   /* pièce déjà donnée : la commande attend le prochain véhicule */
+        }
         p = svt;
     }
 
