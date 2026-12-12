@@ -163,7 +163,7 @@ static void Creer_fournisseur(int type_v)
 void Magasinier(void)
 {
     struct commande mess;
-    int num_v_atteint;
+    int num_v_atteint = -1;
     int type_v;
     int t = 0;            /* indice de prélèvement dans Tv */
     int fin_cmd_p = 0;
@@ -173,21 +173,26 @@ void Magasinier(void)
     printf("[Magasinier] début\n");  /* ajout : trace */
 
     do {   /* Repeter ... Jusqu'à : do ... while (!condition) */
-        /* recu() ne bloque jamais : on passe ensuite à la surveillance de Tv */
-        if (!fin_cmd_p && recu(&mess)) {
-            if (mess.type_v == -1) {
-                fin_cmd_p = 1;
-                printf("[Magasinier] le client a fini d'envoyer ses commandes\n");
-            } else if (!Commande_valide(mess)) {           /* ajout */
-                Afficher("commande invalide refusée", mess);
-                Refuser_cmd(mess);
-            } else {
-                Afficher("commande reçue", mess);          /* ajout : trace */
-                Enregistrer_cmd(mess);
-                num_v_atteint = Verifier_vehicule(mess.type_v);
-                if (num_v_atteint != -1) {
-                    Creer_fournisseur(num_v_atteint);
-                    nb_cmd++;
+        if (!fin_cmd_p) {
+            /* recu() ne bloque jamais : on passe ensuite à la surveillance de Tv */
+            if (recu(&mess)) {
+                if (mess.type_v != -1) {
+                    if (!Commande_valide(mess)) {               /* ajout */
+                        Afficher("commande invalide refusée", mess);
+                        Refuser_cmd(mess);
+                    } else {
+                        Afficher("commande reçue", mess);       /* ajout : trace */
+                        Enregistrer_cmd(mess);
+                        num_v_atteint = Verifier_vehicule(mess.type_v);
+                        if (num_v_atteint != -1) {
+                            Creer_fournisseur(mess.type_v);
+                            nb_cmd++;
+                            num_v_atteint = -1;
+                        }
+                    }
+                } else {
+                    fin_cmd_p = 1;
+                    printf("[Magasinier] le client a fini d'envoyer ses commandes\n");
                 }
             }
         }

@@ -4,7 +4,7 @@
 
 static int Agenerer(void)
 {
-    return (rand() % 2) == 0;
+    return rand() % 2;
 }
 
 void Fournisseur(int i)
