@@ -67,16 +67,6 @@ static void Ecrire_tube(struct commande cmd)
         Erreur("[Magasinier] write");
 }
 
-/* ajout : répondre à une commande qui ne sera jamais servie */
-static void Refuser_cmd(struct commande cmd)
-{
-    cmd.num_piece = REFUS;
-    Ecrire_tube(cmd);
-    P(MUTEX);
-    tampon->cpt_tube++;
-    V(MUTEX);
-}
-
 /* Retire p de la liste du type ; prec est le noeud précédent (NULL si p est en tête) */
 static void Supprimer_cmd(int type_v, struct noeud *prec, struct noeud *p)
 {
@@ -120,25 +110,6 @@ static void Satisfaire_requetes(int type_v)
     V(MUTEX);
 }
 
-/* ajout : commandes qui n'ont jamais complété un véhicule */
-static void Liberer_commandes_restantes(void)
-{
-    int i;
-
-    for (i = 0; i < Nv; i++)
-        while (Tcmd[i] != NULL) {
-            Afficher("commande non satisfaite", Tcmd[i]->cmd);
-            Refuser_cmd(Tcmd[i]->cmd);
-            Supprimer_cmd(i, NULL, Tcmd[i]);
-        }
-}
-
-/* ajout : hors limites, la commande ferait sortir des tableaux */
-static int Commande_valide(struct commande cmd)
-{
-    return cmd.type_v >= 0 && cmd.type_v < Nv && cmd.num_piece >= 0 && cmd.num_piece < Np;
-}
-
 /* recu(Qcmd, mess) : IPC_NOWAIT, ne bloque jamais. Retourne 1 si mess est reçu */
 static int recu(struct commande *mess)
 {
@@ -174,33 +145,24 @@ void Magasinier(void)
     int num_v_atteint = -1;
     int type_v;
     int t = 0;            /* indice de prélèvement dans Tv */
-    int fin_cmd_p = 0;
+    int nb_recues = 0;    /* commandes reçues : le Client en envoie N */
     int nb_cmd = 0;       /* véhicules commandés pas encore reçus */
 
     close(tube[0]);                  /* ajout : le Magasinier ne fait qu'écrire */
     printf("[Magasinier] début\n");  /* ajout : trace */
 
     do {   /* Repeter ... Jusqu'à : do ... while (!condition) */
-        if (!fin_cmd_p) {
+        if (nb_recues < N) {
             /* recu() ne bloque jamais : on passe ensuite à la surveillance de Tv */
             if (recu(&mess)) {
-                if (mess.type_v != -1) {
-                    if (!Commande_valide(mess)) {               /* ajout */
-                        Afficher("commande invalide refusée", mess);
-                        Refuser_cmd(mess);
-                    } else {
-                        Afficher("commande reçue", mess);       /* ajout : trace */
-                        Enregistrer_cmd(mess);
-                        num_v_atteint = Verifier_vehicule();
-                        if (num_v_atteint != -1) {
-                            Creer_fournisseur(mess.type_v);
-                            nb_cmd++;
-                            num_v_atteint = -1;
-                        }
-                    }
-                } else {
-                    fin_cmd_p = 1;
-                    printf("[Magasinier] le client a fini d'envoyer ses commandes\n");
+                nb_recues++;
+                Afficher("commande reçue", mess);       /* ajout : trace */
+                Enregistrer_cmd(mess);
+                num_v_atteint = Verifier_vehicule();
+                if (num_v_atteint != -1) {
+                    Creer_fournisseur(mess.type_v);
+                    nb_cmd++;
+                    num_v_atteint = -1;
                 }
             }
         }
@@ -220,9 +182,8 @@ void Magasinier(void)
             Satisfaire_requetes(type_v);
         } else
             V(MUTEX);
-    } while (!(fin_cmd_p && nb_cmd == 0));
+    } while (!(nb_recues == N && nb_cmd == 0));
 
-    Liberer_commandes_restantes();   /* ajout */
     close(tube[1]);                  /* ajout : libère le tube */
 
     /* ajout : évite les zombies ; en dernier, car il n'y a plus rien d'autre à faire */

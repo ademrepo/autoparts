@@ -14,7 +14,7 @@
 
 ## Fonctionnement
 
-**Client.** Une seule boucle, celle du prof : tant que `Fich` n'est pas fini ou qu'il reste des commandes sans réponse, il envoie (au hasard) la commande suivante dans Qcmd, envoie `-1` une fois à la fin, et lit un résultat dans le tube s'il y en a un.
+**Client.** Une seule boucle, celle du prof : tant que `Fich` n'est pas fini ou qu'il reste des commandes sans réponse, il envoie (au hasard) la commande suivante dans Qcmd, et lit un résultat dans le tube s'il y en a un.
 
 **Magasinier.**
 
@@ -22,7 +22,7 @@
 - `Tcmd[Nv]` : une liste chaînée par type, dans l'ordre d'arrivée, avec `Queue[Nv]` sur le dernier noeud. `Tverif[Nv][Np]` : commandes en attente par type et par pièce.
 - Quand une ligne de `Tverif` n'a plus de 0, `Verifier_vehicule()` la décrémente et un Fournisseur est créé par `fork`.
 - Teste `cpt` sous `MUTEX` ; prend `Tv[t]`, avance `t`, décrémente `cpt`, `V(NVIDE)`, puis `Satisfaire_requetes` : écrit les Np plus anciennes commandes (une par pièce), puis un seul `cpt_tube += Np`.
-- S'arrête quand `fin_cmd_p` et `nb_cmd = 0` ; refuse les commandes restantes, ferme le tube, attend ses Fournisseurs.
+- S'arrête quand `nb_recues = N` et `nb_cmd = 0` ; ferme le tube, attend ses Fournisseurs.
 
 **Fournisseur.** Tant que `Agenerer()` échoue, il attend. Puis `P(NVIDE)`, dépôt dans `Tv[q]` sous `MUTEXF`, `cpt++` sous `MUTEX`, et `exit(0)`.
 
@@ -66,12 +66,7 @@ Pourquoi lire `Tv[t]` sans mutex : seul le Magasinier retire, et la case reste r
 | Ajout | Pourquoi |
 |---|---|
 | `cpt_tube` (mémoire partagée, sous `MUTEX`) | le Client sait s'il y a un résultat sans se bloquer sur `read` |
-| `REFUS`, `Refuser_cmd` | chaque commande reçoit une réponse, sinon `nb_cmd` ne revient pas à 0 |
-| `Commande_valide` | un type ou une pièce hors limites ferait sortir des tableaux |
-| ligne de `Fich` de type -1 ignorée | elle serait prise pour la fin des commandes |
-| `Fich` absent : envoi de -1 | sinon le Magasinier ne s'arrête jamais |
-| envoi de -1 après la boucle si `envoye_f = 0` | la condition `non fin(Fich) ou nb_cmd <> 0` peut sortir avant l'envoi (bloquant avec un `Fich` vide) |
-| `Liberer_commandes_restantes` | répond aux commandes jamais complétées et libère la mémoire |
+| `Fich` testé dans `main` avant de créer les IPC | sans `Fich`, le Magasinier attendrait ses N commandes sans fin |
 | `wait` des Fournisseurs, `close` du tube, `exit(0)` des fils | pas de zombies, chaque fils s'arrête proprement |
 | vérification des appels système (`Erreur`, `perror`) | un échec ne passe pas inaperçu |
 
@@ -97,6 +92,6 @@ ipcs          # après l'exécution : aucune file, mémoire ni sémaphore
 ps            # aucun processus TP2 restant
 ```
 
-Résultats sur le code final (WSL Ubuntu, gcc 15) : aucun warning ; 10 exécutions normales avec 4 véhicules et 20 clients satisfaits ; `ipcs` vide et aucun processus restant. Cas limites (dernière ligne de `Fich` modifiée, timeout 30 s) : pièce 9 et type 7 : 15 satisfaits, 5 refusés ; type -1 : 15 satisfaits, 4 refusés, 1 ligne ignorée ; `Fich` vide ou absent : fin propre. AddressSanitizer et LeakSanitizer : aucun rapport (valgrind non installé).
+Résultats sur le code final (WSL Ubuntu, gcc 15) : aucun warning ; 10 exécutions normales avec 4 véhicules et 20 clients satisfaits ; `ipcs` vide et aucun processus restant. Cas limite : `Fich` absent : arrêt immédiat avant la création des IPC. AddressSanitizer et LeakSanitizer : aucun rapport (valgrind non installé).
 
 Sur Ctrl+C, `main` détruit lui-même les IPC (traitant de SIGINT) et les autres processus meurent avec lui. Si le programme est tué autrement (`kill -9`), supprimer les IPC restants avec `ipcrm -q <id>`, `ipcrm -m <id>`, `ipcrm -s <id>`.

@@ -15,7 +15,7 @@
 
 /* Paramètres du sujet */
 #define N  20   /* nombre de clients : une ligne de Fich par client.
-                   Le Client lit Fich jusqu'au bout, N n'est donc pas testé */
+                   Le Magasinier s'arrête après avoir reçu N commandes */
 #define M  3    /* taille du tampon Tv */
 #define Nv 4    /* nombre de types de véhicules */
 #define Np 5    /* nombre de pièces par véhicule */
@@ -26,14 +26,10 @@
 #define MUTEX  1   /* protège cpt et cpt_tube */
 #define MUTEXF 2   /* exclusion entre fournisseurs (Tv, q) */
 
-/* ajout : le Client doit recevoir une réponse pour chaque commande, même refusée,
-   sinon nb_cmd ne revient jamais à 0 */
-#define REFUS (-1)     /* num_piece : commande refusée */
-
 struct commande {
     int num_client;   /* 0..N-1 */
-    int type_v;       /* 0..Nv-1, ou -1 : fin des commandes */
-    int num_piece;    /* 0..Np-1, ou REFUS */
+    int type_v;       /* 0..Nv-1 */
+    int num_piece;    /* 0..Np-1 */
 };
 
 struct message {

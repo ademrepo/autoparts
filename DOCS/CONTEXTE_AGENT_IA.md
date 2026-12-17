@@ -63,18 +63,12 @@ Mémoire partagée : `Tv[M]`, `cpt`, `q`, `cpt_tube`. `t` (indice de retrait) es
 ```
 mess: (num_client, type_v, num_piece);
 entier nb_cmd := 0;    // commandes envoyées et pas encore satisfaites
-entier envoye_f := 0;
 Debut
 Ouvrir(Fich);
 Tantque non fin(Fich) ou (nb_cmd <> 0) Faire
     Si non fin(Fich) Alors
         Si Agenerer() Alors       // Agenerer() renvoie un booléen (hasard)
             lire(Fich, mess); envoyer(Qcmd, mess); nb_cmd := nb_cmd + 1
-        Fsi
-    Sinon
-        Si (envoye_f = 0) Alors
-            mess.type_v := -1; envoyer(Qcmd, mess);   // -1 = fin des commandes
-            envoye_f := 1
         Fsi
     Fsi;
     Si recu(Tube, mess) Alors
@@ -101,19 +95,18 @@ Fin.
 
 ```
 Repeter
-  Si non fin_cmd_p Alors
+  Si nb_recues < N Alors
     Si recu(Qcmd, mess) Alors          // réception NON bloquante
-      Si mess.type_v <> -1 Alors
-        Enregistrer_cmd(mess); num_v_atteint := Verifier_vehicule();
-        Si num_v_atteint <> -1 Alors
-          Créer(Fournisseur(mess.type_v)); nb_cmd := nb_cmd+1; num_v_atteint := -1
-      Sinon fin_cmd_p := vrai
+      nb_recues := nb_recues+1;
+      Enregistrer_cmd(mess); num_v_atteint := Verifier_vehicule();
+      Si num_v_atteint <> -1 Alors
+        Créer(Fournisseur(mess.type_v)); nb_cmd := nb_cmd+1; num_v_atteint := -1
   P(mutex);
   Si cpt <> 0 Alors V(mutex); type_v := Tv[t]; t := (t+1) mod M;
                     P(mutex); cpt := cpt-1; V(mutex); V(nvide);
                     nb_cmd := nb_cmd-1; Satisfaire_requetes(type_v)
   Sinon V(mutex)
-Jusqu'à (fin_cmd_p et nb_cmd = 0)
+Jusqu'à (nb_recues = N et nb_cmd = 0)
 ```
 
 ### main
@@ -153,12 +146,7 @@ Détruire tout.
 | Ajout | Pourquoi |
 |---|---|
 | `cpt_tube` (mémoire partagée, sous `MUTEX`) | le Client sait s'il y a un résultat sans se bloquer sur `read` |
-| `REFUS`, `Refuser_cmd` | chaque commande reçoit une réponse, sinon `nb_cmd` ne revient pas à 0 |
-| `Commande_valide` | un type ou une pièce hors limites ferait sortir des tableaux |
-| ligne de `Fich` de type -1 ignorée | elle serait prise pour la fin des commandes |
-| `Fich` absent : envoi de -1 | sinon le Magasinier ne s'arrête jamais |
-| envoi de -1 après la boucle si `envoye_f = 0` | la condition `non fin(Fich) ou nb_cmd <> 0` peut sortir avant l'envoi (bloquant avec un `Fich` vide) |
-| `Liberer_commandes_restantes` | répond aux commandes jamais complétées et libère la mémoire |
+| `Fich` testé dans `main` avant de créer les IPC | sans `Fich`, le Magasinier attendrait ses N commandes sans fin |
 | `wait` des Fournisseurs, `close` du tube, `exit(0)` des fils | pas de zombies, chaque fils s'arrête proprement |
 | vérification des appels système (`Erreur`, `perror`) | un échec ne passe pas inaperçu |
 
@@ -218,14 +206,10 @@ Les outils IPC sont créés dans `main` avec `IPC_PRIVATE` **avant** les `fork` 
 #define MUTEX  1   /* protège cpt et cpt_tube */
 #define MUTEXF 2   /* exclusion entre fournisseurs (Tv, q) */
 
-/* ajout : le Client doit recevoir une réponse pour chaque commande, même refusée,
-   sinon nb_cmd ne revient jamais à 0 */
-#define REFUS (-1)     /* num_piece : commande refusée */
-
 struct commande {
     int num_client;   /* 0..N-1 */
-    int type_v;       /* 0..Nv-1, ou -1 : fin des commandes */
-    int num_piece;    /* 0..Np-1, ou REFUS */
+    int type_v;       /* 0..Nv-1 */
+    int num_piece;    /* 0..Np-1 */
 };
 
 struct message {
@@ -272,9 +256,9 @@ void Fournisseur(int i);
 ## 7. Règles d'échange
 
 - **Qcmd** : `struct message` avec `mtype = 1` ; taille passée à `msgsnd`/`msgrcv` : `sizeof(struct commande)`.
-- **Fin des commandes** : le Client envoie une seule fois `type_v = -1`.
+- **Fin des commandes** : aucun message de fin. Le Client envoie les N lignes de `Fich` ; le Magasinier s'arrête quand il a reçu N commandes et que tous les véhicules commandés sont arrivés.
 - **Tube** : le Magasinier écrit un `struct commande` par réponse, **puis** augmente `cpt_tube` sous `MUTEX` (jamais avant). Le Client ne lit que si `cpt_tube > 0`.
-- **Refus** : `num_piece = REFUS` (commande invalide ou jamais complétée).
+- Aucune commande n'est refusée : toutes sont servies.
 - **Tv** : `tampon->Tv`, `tampon->cpt` (sous `MUTEX`), `tampon->q` (sous `MUTEXF`).
 - **Affichage** : une ligne par événement, préfixée par le processus. `main` met `stdout` en mode ligne (`setvbuf`).
 
@@ -284,13 +268,13 @@ void Fournisseur(int i);
 - `Tcmd[Nv]` : une liste chaînée par type, dans l'ordre d'arrivée, avec `Queue[Nv]` sur le dernier noeud. `Tverif[Nv][Np]` : commandes en attente par type et par pièce.
 - Quand une ligne de `Tverif` n'a plus de 0, `Verifier_vehicule()` la décrémente et un Fournisseur est créé par `fork`.
 - Teste `cpt` sous `MUTEX` ; prend `Tv[t]`, avance `t`, décrémente `cpt`, `V(NVIDE)`, puis `Satisfaire_requetes` : écrit les Np plus anciennes commandes (une par pièce), puis un seul `cpt_tube += Np`.
-- S'arrête quand `fin_cmd_p` et `nb_cmd = 0` ; refuse les commandes restantes, ferme le tube, attend ses Fournisseurs.
+- S'arrête quand `nb_recues = N` et `nb_cmd = 0` ; ferme le tube, attend ses Fournisseurs.
 
 ## 9. Pièges à éviter
 
 1. Ne jamais lire le tube sans `cpt_tube > 0` : un `read` bloquant donnerait un interblocage.
 2. `write` d'abord, `cpt_tube++` ensuite.
-3. Envoyer `type_v = -1` une seule fois, y compris quand la boucle sort avant l'envoi.
+3. Pas de valeur spéciale dans les commandes : la fin est détectée par le nombre de commandes reçues (N).
 4. Fournisseur : `P(NVIDE)` **puis** `P(MUTEXF)` ; incrémenter `cpt` seulement après l'écriture dans Tv.
 5. Pas de `printf` entre un `P` et son `V`.
 6. `Client()` et `Fournisseur()` finissent par `exit(0)`.
@@ -307,7 +291,7 @@ void Fournisseur(int i);
 ## 10. Règles de style (exigées par l'équipe)
 
 - C simple, propre, niveau étudiant sérieux. Pas de sur-ingénierie, pas d'astuces avancées. **Le code ne doit pas avoir l'air écrit par une IA.**
-- Noms clairs, proches du prof (`nb_cmd`, `envoye_f`, `type_v`, `delai`…).
+- Noms clairs, proches du prof (`nb_cmd`, `nb_recues`, `type_v`, `delai`…).
 - Commentaires courts en français qui expliquent le **pourquoi**, surtout la synchronisation.
 - Optimisation minimale mais réelle : pas de test ou calcul répété dans une boucle s'il peut être fait une fois avant (reproche reçu au TP précédent), pas d'attente inutile.
 - Libérer les ressources : `fclose`, `close` des extrémités du tube, `free`.
@@ -322,6 +306,6 @@ ipcs          # après l'exécution : aucune file, mémoire ni sémaphore
 ps            # aucun processus TP2 restant
 ```
 
-Résultats sur le code final (WSL Ubuntu, gcc 15) : aucun warning ; 10 exécutions normales avec 4 véhicules et 20 clients satisfaits ; `ipcs` vide et aucun processus restant. Cas limites (dernière ligne de `Fich` modifiée, timeout 30 s) : pièce 9 et type 7 : 15 satisfaits, 5 refusés ; type -1 : 15 satisfaits, 4 refusés, 1 ligne ignorée ; `Fich` vide ou absent : fin propre. AddressSanitizer et LeakSanitizer : aucun rapport (valgrind non installé).
+Résultats sur le code final (WSL Ubuntu, gcc 15) : aucun warning ; 10 exécutions normales avec 4 véhicules et 20 clients satisfaits ; `ipcs` vide et aucun processus restant. Cas limite : `Fich` absent : arrêt immédiat avant la création des IPC. AddressSanitizer et LeakSanitizer : aucun rapport (valgrind non installé).
 
 Sur Ctrl+C, `main` détruit lui-même les IPC (traitant de SIGINT) et les autres processus meurent avec lui. Si le programme est tué autrement (`kill -9`), supprimer les IPC restants avec `ipcrm -q <id>`, `ipcrm -m <id>`, `ipcrm -s <id>`.

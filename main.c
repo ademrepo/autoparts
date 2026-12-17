@@ -29,6 +29,10 @@ int main(void)
     /* ajout : évite les affichages mélangés ou dupliqués après fork */
     setvbuf(stdout, NULL, _IOLBF, 0);
 
+    /* ajout : sans Fich, le Magasinier attendrait ses N commandes sans fin */
+    if (access("Fich", R_OK) == -1)
+        Erreur("Fich");
+
     /* les identifiants sont globaux : les fonctions Creer_ n'ont pas de paramètres */
     Creer_et_initialiser_semaphores();
     Creer_files_messages();
