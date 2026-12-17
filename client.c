@@ -1,9 +1,5 @@
-/* client.c : processus Client (représente les N clients) */
-
 #include "commun.h"
 
-/* ajout : fscanf ne découvre la fin qu'en essayant de lire ; on garde donc une
-   ligne d'avance pour que fin_fich corresponde au fin(Fich) du pseudo-code */
 static struct commande ligne;
 static int fin_fich;
 
@@ -24,24 +20,20 @@ static int Agenerer(void)
     return rand() % 2;
 }
 
-/* envoyer(Qcmd, mess) : Qcmd est la variable globale qcmd_id */
 static void envoyer(struct commande mess)
 {
     struct message msg = {1, mess};
 
     if (msgsnd(qcmd_id, &msg, sizeof(struct commande), 0) == -1)
-        Erreur("[Client] msgsnd");   /* ajout : échec de l'envoi */
+        Erreur("[Client] msgsnd");
 }
 
-/* recu(Tube, mess) : tube est global, mess est passé par pointeur pour être rempli.
-   Ne bloque jamais : read seulement si cpt_tube > 0. Retourne 1 si mess est reçu */
 static int recu(struct commande *mess)
 {
     P(MUTEX);
     if (tampon->cpt_tube > 0) {
         tampon->cpt_tube--;
         V(MUTEX);
-        /* cpt_tube est augmenté après le write : le message est déjà là */
         if (read(tube[0], mess, sizeof(struct commande)) != sizeof(struct commande))
             Erreur("[Client] read");
         return 1;
@@ -60,10 +52,10 @@ void Client(void)
 {
     FILE *Fich;
     struct commande mess = {0, 0, 0};
-    int nb_cmd = 0;     /* commandes envoyées et pas encore satisfaites */
+    int nb_cmd = 0;
 
-    close(tube[1]);     /* ajout : le Client ne fait que lire dans le tube */
-    srand(getpid());    /* ajout : initialise le hasard de Agenerer */
+    close(tube[1]);
+    srand(getpid());
 
     Fich = fopen("Fich", "r");
     if (Fich == NULL)
@@ -86,7 +78,7 @@ void Client(void)
     }
 
     fclose(Fich);
-    close(tube[0]);                /* ajout : libère le tube */
+    close(tube[0]);
     printf("[Client] fin\n");
-    exit(0);                       /* ajout : le fils ne doit pas revenir dans main */
+    exit(0);
 }

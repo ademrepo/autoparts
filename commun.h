@@ -1,5 +1,3 @@
-/* commun.h : définitions communes aux trois processus */
-
 #ifndef COMMUN_H
 #define COMMUN_H
 
@@ -13,37 +11,31 @@
 #include <sys/shm.h>
 #include <sys/msg.h>
 
-/* Paramètres du sujet */
-#define N  20   /* nombre de clients : une ligne de Fich par client.
-                   Le Magasinier s'arrête après avoir reçu N commandes */
-#define M  3    /* taille du tampon Tv */
-#define Nv 4    /* nombre de types de véhicules */
-#define Np 5    /* nombre de pièces par véhicule */
+#define N  20
+#define M  3
+#define Nv 4
+#define Np 5
 
-/* Sémaphores. En C, nvide, mutex et mutexf du pseudo-code sont les numéros
-   d'un même ensemble System V ; Tv, cpt et q sont les champs de *tampon */
-#define NVIDE  0   /* cases vides de Tv (init M) */
-#define MUTEX  1   /* protège cpt et cpt_tube */
-#define MUTEXF 2   /* exclusion entre fournisseurs (Tv, q) */
+#define NVIDE  0
+#define MUTEX  1
+#define MUTEXF 2
 
 struct commande {
-    int num_client;   /* 0..N-1 */
-    int type_v;       /* 0..Nv-1 */
-    int num_piece;    /* 0..Np-1 */
+    int num_client;
+    int type_v;
+    int num_piece;
 };
 
 struct message {
-    long mtype;              /* toujours 1 */
+    long mtype;
     struct commande cmd;
 };
 
-/* Mémoire partagée */
 struct tampon {
-    int Tv[M];   /* types des véhicules livrés */
-    int cpt;     /* nombre de cases pleines */
-    int q;       /* indice de dépôt */
-    /* ajout : permet au Client de savoir s'il y a un résultat sans se bloquer sur read */
-    int cpt_tube; /* résultats pas encore lus dans le tube, protégé par MUTEX */
+    int Tv[M];
+    int cpt;
+    int q;
+    int cpt_tube;
 };
 
 extern int sem_id;
@@ -52,8 +44,7 @@ extern int shm_id;
 extern struct tampon *tampon;
 extern int tube[2];
 
-/* ipc.c */
-void Erreur(const char *nom);   /* ajout : perror puis exit(1) */
+void Erreur(const char *nom);
 void Creer_et_initialiser_semaphores(void);
 void Creer_files_messages(void);
 void Creer_et_attacher_tampon_et_cpt(void);
@@ -65,7 +56,6 @@ void Detruire_tube(void);
 void P(int num_sem);
 void V(int num_sem);
 
-/* Processus */
 void Client(void);
 void Magasinier(void);
 void Fournisseur(int i);

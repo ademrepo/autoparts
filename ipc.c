@@ -1,5 +1,3 @@
-/* ipc.c : création et destruction des outils de communication et de synchronisation */
-
 #include "commun.h"
 
 int sem_id;
@@ -47,13 +45,12 @@ void Creer_et_attacher_tampon_et_cpt(void)
     shm_id = shmget(IPC_PRIVATE, sizeof(struct tampon), IPC_CREAT | 0600);
     if (shm_id == -1)
         Erreur("shmget");
-    /* attaché avant les fork : les fils en héritent */
     tampon = (struct tampon *) shmat(shm_id, NULL, 0);
     if (tampon == (void *) -1)
         Erreur("shmat");
     tampon->cpt = 0;
     tampon->q = 0;
-    tampon->cpt_tube = 0;   /* ajout : aucun résultat dans le tube au départ */
+    tampon->cpt_tube = 0;
 }
 
 void Creer_tube(void)
@@ -64,7 +61,6 @@ void Creer_tube(void)
 
 void Detruire_semaphores(void)
 {
-    /* perror sans exit : il faut encore détruire les autres outils */
     if (semctl(sem_id, 0, IPC_RMID) == -1)
         perror("semctl IPC_RMID");
 }
